@@ -1,0 +1,43 @@
+name: DocuFlow CI and simulated deployment
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate-build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Validate Compose
+        run: docker compose config -q
+      - name: Build both images
+        run: docker compose build
+      - name: API automated tests
+        run: docker compose run --rm --no-deps api python -m pytest -v -p no:cacheprovider
+      - name: Start integration environment
+        run: docker compose up -d --wait --wait-timeout 120
+      - name: Test health and catalog through Nginx
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8080/health | tee /tmp/health.json
+          curl --fail --silent --show-error http://127.0.0.1:8080/api/documentos | tee /tmp/catalog.json
+          python -c "import json; assert json.load(open('/tmp/health.json'))['status']=='ok'; d=json.load(open('/tmp/catalog.json')); assert d['total']==8 and len(d['documentos'])==8; print('Integration tests passed')"
+          curl --fail --silent --show-error http://127.0.0.1:8080/ | grep -q DocuFlow
+          docker compose ps
+      - name: Deploy simulated (no external publication)
+        run: |
+          echo 'All gates passed. Proposed local deployment command:'
+          echo 'docker compose up -d --build --wait'
+          echo 'Rollback: restore last validated commit and rebuild locally.'
+          echo 'Simulation only; no external infrastructure or credentials.'
+      - name: Service logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Cleanup
+        if: always()
+        run: docker compose down

@@ -1,0 +1,41 @@
+# DocuFlow: declarative local multi-service infrastructure.
+services:
+  # Internal API: no host port is published.
+  api:
+    build: ./api
+    image: docuflow-api:1.0.0
+    environment:
+      APP_VERSION: ${APP_VERSION:-1.0.0}
+    expose:
+      - "5000"
+    networks: [docuflow]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+      start_period: 5s
+  # Only the frontend is accessible from the host.
+  frontend:
+    build: ./frontend
+    image: docuflow-frontend:1.0.0
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8080}:80"
+    networks: [docuflow]
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    # Read-only config mount; catalog data are simulated, no persistent DB.
+    volumes:
+      - ./config/site.conf:/etc/nginx/conf.d/site-settings.inc:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/frontend-health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+networks:
+  docuflow:
+    driver: bridge
+# No named data volume: this read-only catalog does not persist user data.
